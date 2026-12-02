@@ -12,7 +12,14 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.MeTube.Jobs;
 
 /// <summary>Result of an Add request, with the HTTP status the API should return.</summary>
-public sealed record AddOutcome(int StatusCode, JobRecord? Job, Guid? LibraryItemId, bool AlreadyInLibrary, string? Error);
+public sealed record AddOutcome(int StatusCode, JobRecord? Job, Guid? LibraryItemId, bool AlreadyInLibrary, string? Error)
+{
+    /// <summary>
+    /// Gets a value indicating whether a refusal is final for this video (unavailable,
+    /// a livestream, too long, refused by yt-dlp), so trying again later is pointless.
+    /// </summary>
+    public bool Permanent { get; init; }
+}
 
 /// <summary>Handles "Add": checks, limits, and the MeTube call.</summary>
 public sealed class JobService
@@ -81,9 +88,10 @@ public sealed class JobService
 
     /// <summary>
     /// Adds a video for a user, in <paramref name="downloadFormat"/> when given and
-    /// otherwise in the user's stored choice.
+    /// otherwise in the user's stored choice. Downloads a subscription starts skip
+    /// the per-minute and daily limits, but not the length limit.
     /// </summary>
-    public async Task<AddOutcome> AddAsync(Guid userId, string? userName, bool isAdmin, string videoId, string? downloadFormat, CancellationToken cancellationToken)
+    public async Task<AddOutcome> AddAsync(Guid userId, string? userName, bool isAdmin, string videoId, string? downloadFormat, JobSource source, CancellationToken cancellationToken)
     {
         var config = Plugin.Config;
         if (string.IsNullOrWhiteSpace(config.MeTubeUrl))
@@ -108,14 +116,15 @@ public sealed class JobService
 
         // Every add costs YouTube requests (a lookup here, yt-dlp's probe in MeTube),
         // so it sits behind the same guard as search.
-        if (!isAdmin)
+        var automatic = source == JobSource.Subscription;
+        if (!isAdmin || automatic)
         {
             if (_guard.IsPaused(now))
             {
                 return new AddOutcome(503, null, null, false, "YouTube is limiting requests from this server. Try again in a few minutes.");
             }
 
-            if (!_guard.TryCount(userId, "add", AddsPerMinute, now))
+            if (!automatic && !_guard.TryCount(userId, "add", AddsPerMinute, now))
             {
                 return new AddOutcome(429, null, null, false, "Too many adds. Wait a minute and try again.");
             }
@@ -133,12 +142,12 @@ public sealed class JobService
         {
             if (!info.Available)
             {
-                return new AddOutcome(404, null, null, false, info.UnavailableReason ?? "Video unavailable.");
+                return new AddOutcome(404, null, null, false, info.UnavailableReason ?? "Video unavailable.") { Permanent = true };
             }
 
             if (info.IsLive)
             {
-                return new AddOutcome(422, null, null, false, "Live streams can't be added.");
+                return new AddOutcome(422, null, null, false, "Live streams can't be added.") { Permanent = true };
             }
 
             if (info.IsUpcoming)
@@ -155,7 +164,7 @@ public sealed class JobService
 
                 if (info.DurationSeconds > config.MaxDurationMinutes * 60L)
                 {
-                    return new AddOutcome(422, null, null, false, string.Format(CultureInfo.InvariantCulture, "Videos longer than {0} minutes can't be added.", config.MaxDurationMinutes));
+                    return new AddOutcome(422, null, null, false, string.Format(CultureInfo.InvariantCulture, "Videos longer than {0} minutes can't be added.", config.MaxDurationMinutes)) { Permanent = true };
                 }
             }
         }
@@ -172,10 +181,11 @@ public sealed class JobService
             UserName = userName,
             Folder = options.Folder,
             State = JobState.Queued,
-            MatchSinceNs = JobTracker.ToUnixNanoseconds(now - JobTracker.MatchSlack)
+            MatchSinceNs = JobTracker.ToUnixNanoseconds(now - JobTracker.MatchSlack),
+            Source = source
         };
 
-        var (outcome, job) = await _store.ReserveAsync(candidate, config.DailyLimitPerUser, isAdmin, now, cancellationToken).ConfigureAwait(false);
+        var (outcome, job) = await _store.ReserveAsync(candidate, config.DailyLimitPerUser, isAdmin || automatic, now, cancellationToken).ConfigureAwait(false);
         if (outcome == ReserveOutcome.LimitReached)
         {
             return new AddOutcome(429, null, null, false, string.Format(CultureInfo.InvariantCulture, "You can add {0} videos per 24 hours.", config.DailyLimitPerUser));
@@ -238,7 +248,7 @@ public sealed class JobService
                     },
                     DateTimeOffset.UtcNow,
                     CancellationToken.None).ConfigureAwait(false);
-                return new AddOutcome(502, null, null, false, message);
+                return new AddOutcome(502, null, null, false, message) { Permanent = true };
             }
 
             if (result.Outcome == MeTubeAddOutcome.AlreadyQueued)
@@ -250,7 +260,11 @@ public sealed class JobService
                 job = await _store.UpdateAsync(job.Id, j => j.MatchSinceNs = 0, DateTimeOffset.UtcNow, CancellationToken.None).ConfigureAwait(false) ?? job;
             }
 
-            _logger.LogInformation("MeTube: {User} added {VideoId} ({Title}).", userName ?? userId.ToString(), videoId, job.Title);
+            _logger.LogInformation(
+                automatic ? "MeTube: subscription of {User} added {VideoId} ({Title})." : "MeTube: {User} added {VideoId} ({Title}).",
+                userName ?? userId.ToString(),
+                videoId,
+                job.Title);
             return new AddOutcome(200, job, null, false, null);
         }
         finally

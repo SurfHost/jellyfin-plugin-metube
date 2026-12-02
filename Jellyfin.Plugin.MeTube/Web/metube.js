@@ -23,7 +23,7 @@
         return;
     }
 
-    var VERSION = '0.5.2';
+    var VERSION = '0.6.0';
     var ROUTE_RE = /^#!?\/youtube(?:[\/?]|$)/i;
     var ENTRY_ATTR = 'data-metube-entry';
     // Material "smart_display": Jellyfin itself uses ondemand_video for mixed-content
@@ -59,6 +59,9 @@
         otherJobs: {},
         addState: {},
         formatSaving: null,
+        subscriptions: null,
+        subBusy: {},
+        subError: '',
         tab: 'search',
         source: null,
         pollTimer: null,
@@ -119,7 +122,12 @@
             downloadAs: 'Download as', formatDefault: 'Server default', formatCompatible: 'Chromecast compatible (up to 1080p)', formatBest: 'Best quality (4K)',
             dismiss: 'Remove from list', cleanList: 'Clean up list', cleaning: 'Cleaning up…',
             selectionGone: 'The folders selected in the library were not found. They may have been merged or removed already.',
-            backToLibrary: 'Back to the library'
+            backToLibrary: 'Back to the library',
+            subscriptions: 'Subscriptions', subscribe: 'Subscribe', subscribed: 'Subscribed ✓', subscribing: 'Subscribing…',
+            unsubscribe: 'Unsubscribe', unsubTitle: 'Unsubscribe', unsubConfirm: 'Stop downloading new videos from "{0}"?',
+            unsubAll: 'Stop for everyone', unsubAllConfirm: 'Stop downloading new videos from "{0}" for everyone?',
+            subSince: 'Subscribed {0}', subLastNew: 'Last new video {0}', subscribers: 'Subscribers: {0}',
+            emptySubs: 'No subscriptions yet. Search for a video and choose Subscribe under it.', fromSub: 'Subscription'
         },
         nl: {
             search: 'Zoeken', added: 'Toegevoegde video\'s',
@@ -161,7 +169,12 @@
             downloadAs: 'Downloaden als', formatDefault: 'Standaard van de server', formatCompatible: 'Chromecast-compatibel (tot 1080p)', formatBest: 'Beste kwaliteit (4K)',
             dismiss: 'Uit lijst verwijderen', cleanList: 'Lijst opschonen', cleaning: 'Opschonen…',
             selectionGone: 'De mappen die in de bibliotheek waren geselecteerd zijn niet gevonden. Misschien zijn ze al samengevoegd of verwijderd.',
-            backToLibrary: 'Terug naar de bibliotheek'
+            backToLibrary: 'Terug naar de bibliotheek',
+            subscriptions: 'Abonnementen', subscribe: 'Abonneren', subscribed: 'Geabonneerd ✓', subscribing: 'Abonneren…',
+            unsubscribe: 'Opzeggen', unsubTitle: 'Abonnement opzeggen', unsubConfirm: 'Geen nieuwe video\'s meer downloaden van "{0}"?',
+            unsubAll: 'Stoppen voor iedereen', unsubAllConfirm: 'Voor iedereen stoppen met nieuwe video\'s downloaden van "{0}"?',
+            subSince: 'Geabonneerd sinds {0}', subLastNew: 'Laatste nieuwe video {0}', subscribers: 'Abonnees: {0}',
+            emptySubs: 'Nog geen abonnementen. Zoek een video en kies Abonneren eronder.', fromSub: 'Abonnement'
         }
     };
 
@@ -433,7 +446,7 @@
         var changed = filters.sort !== state.filters.sort || filters.duration !== state.filters.duration || filters.date !== state.filters.date;
         state.filters = filters;
         state.order = LOCAL_ORDERS[p.order] || p.order === 'none' ? p.order : impliedOrder(filters.sort);
-        state.tab = p.tab === 'added' || p.tab === 'folders' ? p.tab : 'search';
+        state.tab = p.tab === 'added' || p.tab === 'folders' || p.tab === 'subscriptions' ? p.tab : 'search';
         // From Jellyfin's selection menu: the folders to merge, by item id. Used once;
         // the next address update drops it.
         var picked = parseIdList(p.select);
@@ -466,6 +479,10 @@
         return allowed() && pick(state.me, 'IsAdmin') === true;
     }
 
+    function subsEnabled() {
+        return allowed() && pick(state.me, 'SubscriptionsEnabled') === true;
+    }
+
     function checkMe() {
         var userId = currentUserId();
         if (!userId || !token()) {
@@ -485,6 +502,7 @@
             if (state.visible) {
                 render();
                 refreshJobs();
+                loadSubscriptions();
             }
         }).catch(function (error) {
             state.checking = false;
@@ -520,6 +538,9 @@
         state.otherJobs = {};
         state.addState = {};
         state.formatSaving = null;
+        state.subscriptions = null;
+        state.subBusy = {};
+        state.subError = '';
         state.tab = 'search';
         state.folders = null;
         state.aliases = [];
@@ -786,6 +807,9 @@
             '#mtjPage .mtj-info{padding:.7em .7em .2em;flex:1;}',
             '#mtjPage .mtj-name{font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}',
             '#mtjPage .mtj-meta{margin-top:.3em;font-size:.85em;color:' + secondary + ';}',
+            '#mtjPage .mtj-sub{margin-top:.4em;padding:.25em .6em;font-size:.85em;}',
+            '#mtjPage .mtj-subrow{padding:.6em .8em;}',
+            '#mtjPage a.mtj-name{color:inherit;text-decoration:none;}',
             '#mtjPage .mtj-actions{display:flex;align-items:center;padding:.5em .7em .7em;flex-wrap:wrap;}',
             '#mtjPage .mtj-actions>*+*{margin-left:.5em;}',
             '#mtjPage .mtj-note{font-size:.85em;color:' + secondary + ';}',
@@ -883,6 +907,7 @@
             window.scrollTo(0, state.scrollY);
         }
         refreshJobs();
+        loadSubscriptions();
         if (!restoreFocus(restored)) {
             if (!state.query) {
                 focusSearch();
@@ -974,6 +999,7 @@
         var tabs = el('div', { className: 'mtj-tabs', role: 'tablist' }, [
             el('button', { type: 'button', role: 'tab', className: 'mtj-tab', 'data-tab': 'search', text: t('search'), onclick: function () { showTab('search'); } }),
             el('button', { type: 'button', role: 'tab', className: 'mtj-tab', 'data-tab': 'added', text: t('added'), onclick: function () { showTab('added'); refreshJobs(); } }),
+            subsEnabled() ? el('button', { type: 'button', role: 'tab', className: 'mtj-tab', 'data-tab': 'subscriptions', text: t('subscriptions'), onclick: function () { showTab('subscriptions'); loadSubscriptions(); } }) : null,
             isAdmin() ? el('button', { type: 'button', role: 'tab', className: 'mtj-tab', 'data-tab': 'folders', text: t('folders'), onclick: function () { showTab('folders'); loadFolders(); } }) : null
         ]);
         wrap.appendChild(el('div', { className: 'mtj-head' }, [
@@ -1003,6 +1029,12 @@
         ]);
         wrap.appendChild(searchPanel);
         wrap.appendChild(addedPanel);
+        if (subsEnabled()) {
+            wrap.appendChild(el('section', { 'data-panel': 'subscriptions', hidden: true }, [
+                el('div', { className: 'mtj-msg', 'data-role': 'subs-msg' }),
+                el('div', { 'data-role': 'subs' })
+            ]));
+        }
         if (isAdmin()) {
             wrap.appendChild(el('section', { 'data-panel': 'folders', hidden: true }, [
                 el('p', { className: 'mtj-msg', text: t('foldersIntro') }),
@@ -1019,6 +1051,7 @@
         renderResults();
         state.jobsSig = '';
         renderAdded();
+        renderSubscriptions();
         renderFolders();
         if (state.searching) {
             setMessage('search-msg', t('searching'));
@@ -1116,7 +1149,7 @@
     }
 
     function showTab(tab, silent) {
-        if (tab === 'folders' && !isAdmin()) {
+        if ((tab === 'folders' && !isAdmin()) || (tab === 'subscriptions' && !subsEnabled())) {
             tab = 'search';
         }
         state.tab = tab;
@@ -1319,7 +1352,8 @@
             thumb,
             el('div', { className: 'mtj-info' }, [
                 el('div', { className: 'mtj-name', title: pick(item, 'Title'), text: pick(item, 'Title') }),
-                meta.length ? el('div', { className: 'mtj-meta', text: meta.join(' · ') }) : null
+                meta.length ? el('div', { className: 'mtj-meta', text: meta.join(' · ') }) : null,
+                subButton(item)
             ]),
             el('div', { className: 'mtj-actions' })
         ]);
@@ -1588,6 +1622,208 @@
         location.hash = '#' + path;
     }
 
+    // ---------------------------------------------------------------- subscriptions
+
+    function loadSubscriptions() {
+        if (!state.visible || !subsEnabled()) {
+            return;
+        }
+        var uid = currentUserId();
+        request('GET', 'MeTube/Subscriptions').then(function (list) {
+            if (uid !== currentUserId() || !subsEnabled()) {
+                return;
+            }
+            state.subscriptions = list || [];
+            state.subError = '';
+            paintSubButtons();
+            renderSubscriptions();
+        }).catch(function (error) {
+            if (uid !== currentUserId()) {
+                return;
+            }
+            state.subError = error.message;
+            renderSubscriptions();
+        });
+    }
+
+    function findSubscription(channelId) {
+        var list = state.subscriptions || [];
+        for (var i = 0; i < list.length; i++) {
+            if (pick(list[i], 'ChannelId') === channelId) {
+                return list[i];
+            }
+        }
+        return null;
+    }
+
+    function isSubscribed(channelId) {
+        var sub = findSubscription(channelId);
+        return !!sub && pick(sub, 'Subscribed') === true;
+    }
+
+    function subButton(item) {
+        var channelId = pick(item, 'ChannelId');
+        if (!channelId || !subsEnabled()) {
+            return null;
+        }
+        var button = el('button', {
+            type: 'button',
+            className: 'mtj-btn mtj-secondary mtj-sub',
+            'data-channel-id': channelId,
+            onclick: function () {
+                if (isSubscribed(channelId)) {
+                    confirmUnsubscribe(channelId, pick(item, 'Channel') || channelId, false);
+                } else {
+                    subscribe(channelId, pick(item, 'Channel'));
+                }
+            }
+        });
+        paintSubButton(button);
+        return button;
+    }
+
+    function paintSubButton(button) {
+        var channelId = button.getAttribute('data-channel-id');
+        var busy = state.subBusy[channelId];
+        button.disabled = !!busy || state.subscriptions === null;
+        button.textContent = busy === 'subscribe' ? t('subscribing') : (isSubscribed(channelId) ? t('subscribed') : t('subscribe'));
+    }
+
+    function paintSubButtons() {
+        if (!state.page) {
+            return;
+        }
+        var buttons = state.page.querySelectorAll('.mtj-sub[data-channel-id]');
+        for (var i = 0; i < buttons.length; i++) {
+            paintSubButton(buttons[i]);
+        }
+    }
+
+    function subscribe(channelId, channelName) {
+        if (state.subBusy[channelId]) {
+            return;
+        }
+        state.subBusy[channelId] = 'subscribe';
+        paintSubButtons();
+        var uid = currentUserId();
+        request('POST', 'MeTube/Subscribe', { ChannelId: channelId, ChannelName: channelName || null }).then(function () {
+            delete state.subBusy[channelId];
+            loadSubscriptions();
+        }).catch(function (error) {
+            delete state.subBusy[channelId];
+            paintSubButtons();
+            if (uid === currentUserId()) {
+                setMessage('search-msg', error.message, true);
+            }
+        });
+    }
+
+    function confirmUnsubscribe(channelId, title, all) {
+        var go = function () { unsubscribe(channelId, all); };
+        var text = t(all ? 'unsubAllConfirm' : 'unsubConfirm', title);
+        try {
+            if (window.Dashboard && typeof window.Dashboard.confirm === 'function') {
+                window.Dashboard.confirm({ text: t(all ? 'unsubAllConfirm' : 'unsubConfirm', escapeHtml(title)), title: t('unsubTitle'), confirmText: t(all ? 'unsubAll' : 'unsubscribe'), primary: 'delete' }, '', function (ok) {
+                    if (ok) {
+                        go();
+                    }
+                });
+                return;
+            }
+        } catch (e) {
+            // Fall back to the browser's dialog.
+        }
+        if (window.confirm(text)) {
+            go();
+        }
+    }
+
+    function unsubscribe(channelId, all) {
+        if (state.subBusy[channelId]) {
+            return;
+        }
+        state.subBusy[channelId] = 'unsubscribe';
+        paintSubButtons();
+        renderSubscriptions();
+        request('POST', 'MeTube/Unsubscribe', { ChannelId: channelId, All: all === true }).then(function () {
+            delete state.subBusy[channelId];
+            loadSubscriptions();
+        }).catch(function (error) {
+            delete state.subBusy[channelId];
+            state.subError = error.message;
+            paintSubButtons();
+            renderSubscriptions();
+        });
+    }
+
+    function formatWhen(value, withTime) {
+        if (!value) {
+            return '';
+        }
+        var date = new Date(value);
+        if (isNaN(date.getTime())) {
+            return '';
+        }
+        return withTime ? date.toLocaleString() : date.toLocaleDateString();
+    }
+
+    function renderSubscriptions() {
+        var list = part('subs');
+        if (!list) {
+            return;
+        }
+        list.textContent = '';
+        var subs = state.subscriptions;
+        if (state.subError) {
+            setMessage('subs-msg', state.subError, true);
+        } else if (subs === null) {
+            setMessage('subs-msg', t('loading'));
+        } else {
+            setMessage('subs-msg', subs.length ? '' : t('emptySubs'));
+        }
+        if (!subs) {
+            return;
+        }
+        for (var i = 0; i < subs.length; i++) {
+            var sub = subs[i];
+            var channelId = pick(sub, 'ChannelId');
+            var title = pick(sub, 'Title') || channelId;
+            var mine = pick(sub, 'Subscribed') === true;
+            var meta = [];
+            if (mine && formatWhen(pick(sub, 'Since'))) {
+                meta.push(t('subSince', formatWhen(pick(sub, 'Since'))));
+            }
+            if (formatWhen(pick(sub, 'LastNewVideoUtc'), true)) {
+                meta.push(t('subLastNew', formatWhen(pick(sub, 'LastNewVideoUtc'), true)));
+            }
+            var people = pick(sub, 'Subscribers');
+            if (people && people.length) {
+                var names = [];
+                for (var j = 0; j < people.length; j++) {
+                    names.push(pick(people[j], 'UserName') || '?');
+                }
+                meta.push(t('subscribers', names.join(', ')));
+            }
+            var info = el('div', { className: 'mtj-info' }, [
+                el('a', {
+                    className: 'mtj-name',
+                    href: 'https://www.youtube.com/channel/' + encodeURIComponent(channelId),
+                    target: '_blank',
+                    rel: 'noopener noreferrer',
+                    text: title
+                }),
+                meta.length ? el('div', { className: 'mtj-meta', text: meta.join(' · ') }) : null,
+                pick(sub, 'Error') ? el('div', { className: 'mtj-note mtj-err', text: pick(sub, 'Error') }) : null
+            ]);
+            var busy = !!state.subBusy[channelId];
+            var actions = el('div', { className: 'mtj-actions' }, [
+                mine ? el('button', { type: 'button', className: 'mtj-btn mtj-secondary', disabled: busy, text: t('unsubscribe'), onclick: (function (id, name) { return function () { confirmUnsubscribe(id, name, false); }; })(channelId, title) }) : null,
+                isAdmin() && (!mine || (people && people.length > 1)) ? el('button', { type: 'button', className: 'mtj-btn mtj-secondary', disabled: busy, text: t('unsubAll'), onclick: (function (id, name) { return function () { confirmUnsubscribe(id, name, true); }; })(channelId, title) }) : null
+            ]);
+            list.appendChild(el('div', { className: 'mtj-row mtj-subrow', 'data-channel-id': channelId }, [info, actions]));
+        }
+    }
+
     // ---------------------------------------------------------------- added videos
 
     function refreshJobs() {
@@ -1703,6 +1939,9 @@
             var meta = [];
             if (pick(job, 'Channel')) {
                 meta.push(pick(job, 'Channel'));
+            }
+            if (pick(job, 'FromSubscription') === true) {
+                meta.push(t('fromSub'));
             }
             if (showUser && pick(job, 'UserName')) {
                 meta.push(t('by', pick(job, 'UserName')));

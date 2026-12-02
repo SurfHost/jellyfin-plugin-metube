@@ -48,19 +48,20 @@ window.addEventListener('hashchange', renderRoute);
 window.Emby = { Page: { show: function (p) { location.hash = '#' + p; }, back: function () { history.back(); } } };
 window.Dashboard = { confirm: function (opts, title, cb) { window.lastConfirm = opts; setTimeout(function () { cb(window.confirmAnswer !== false); }, 10); } };
 window.mock = {
-  me: { Allowed: true, IsAdmin: true, CanPlay: true, Configured: true, InjectionEnabled: true, LibraryId: 'f00df00d-f00d-f00d-f00d-f00df00df00d', DownloadFormat: 'compatible' },
+  me: { Allowed: true, IsAdmin: true, CanPlay: true, Configured: true, InjectionEnabled: true, SubscriptionsEnabled: true, LibraryId: 'f00df00d-f00d-f00d-f00d-f00df00df00d', DownloadFormat: 'compatible' },
   jobs: [
     { Id: 'j1', VideoId: 'vvvvvvvvvv1', Title: 'Everybody (Backstreets Back) (Official HD Video)', Channel: 'BackstreetBoysVEVO', State: 'Failed', Error: 'Download error', CanDismiss: true, ThumbnailUrl: 'x', UserName: 'Hans', CreatedUtc: '2026-10-11T21:00:44Z' },
     { Id: 'j2', VideoId: 'vvvvvvvvvv2', Title: 'I Want It That Way', Channel: 'BackstreetBoysVEVO', State: 'Missing', CanDismiss: true, ThumbnailUrl: 'x', UserName: 'Hans', CreatedUtc: '2026-10-11T21:00:43Z' },
-    { Id: 'j3', VideoId: 'vvvvvvvvvv3', Title: 'BANKZITTERS VERDUBBELEN HUN GELD', Channel: 'Bankzitters', State: 'InLibrary', ItemId: 'item-z', CanDelete: true, CanDismiss: false, ThumbnailUrl: 'x', UserName: 'Hans', CreatedUtc: '2026-10-11T20:27:38Z' }
+    { Id: 'j3', VideoId: 'vvvvvvvvvv3', Title: 'BANKZITTERS VERDUBBELEN HUN GELD', Channel: 'Bankzitters', State: 'InLibrary', ItemId: 'item-z', CanDelete: true, CanDismiss: false, FromSubscription: true, ThumbnailUrl: 'x', UserName: 'Hans', CreatedUtc: '2026-10-11T20:27:38Z' }
   ], other: [],
   searchItems: [
-    { VideoId: 'aaaaaaaaaaa', Title: 'Medium video', DurationSeconds: 600, DurationText: '10:00', AgeSeconds: 3600, ViewCount: 50, ThumbnailUrl: 'x', Availability: 'Addable' },
+    { VideoId: 'aaaaaaaaaaa', Title: 'Medium video', Channel: 'Chan A', ChannelId: 'UCaaaaaaaaaaaaaaaaaaaaaa', DurationSeconds: 600, DurationText: '10:00', AgeSeconds: 3600, ViewCount: 50, ThumbnailUrl: 'x', Availability: 'Addable' },
     { VideoId: 'bbbbbbbbbbb', Title: 'Short video', DurationSeconds: 60, DurationText: '1:00', AgeSeconds: 86400 * 30, ViewCount: 500, ThumbnailUrl: 'x', Availability: 'Addable' },
     { VideoId: 'ccccccccccc', Title: 'Long video', DurationSeconds: 7200, DurationText: '2:00:00', AgeSeconds: 60, ViewCount: 5, ThumbnailUrl: 'x', Availability: 'InLibrary', ItemId: 'item-c', CanDelete: true },
     { VideoId: 'ddddddddddd', Title: 'Live thing', ThumbnailUrl: 'x', Availability: 'NotAddable', Reason: 'Live' },
     { VideoId: 'eeeeeeeeeee', Title: 'Someone elses', DurationSeconds: 100, ThumbnailUrl: 'x', Availability: 'InLibrary', ItemId: 'item-e', CanDelete: false }
   ],
+  subs: [],
   deleteStatus: 204,
   folders: [
     { Name: 'Backstreet Boys', VideoCount: 2, SampleItemId: 'item-a', ItemId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1' },
@@ -112,6 +113,12 @@ window.fetch = function (url, opts) {
     body.Folders.forEach(function (n) { if (n !== body.Target) mock.aliases.push({ Source: n, Target: body.Target }); });
     res.body = { MovedVideos: moved, MovedFiles: moved * 2, Skipped: mock.mergeSkip || [], RemovedFolders: body.Folders.filter(function (n) { return n !== body.Target; }) };
   }
+  else if (url.indexOf('/api/MeTube/Subscriptions') === 0) res.body = JSON.parse(JSON.stringify(mock.subs));
+  else if (url.indexOf('/api/MeTube/Subscribe') === 0) {
+    var ns = { ChannelId: body.ChannelId, Title: body.ChannelName, Subscribed: true, Since: '2026-12-02T10:00:00Z', LastNewVideoUtc: null, Error: null, Subscribers: [{ UserId: 'user-1', UserName: 'Hans', Since: '2026-12-02T10:00:00Z' }] };
+    mock.subs.push(ns); res.body = ns;
+  }
+  else if (url.indexOf('/api/MeTube/Unsubscribe') === 0) { mock.subs = mock.subs.filter(function (x) { return x.ChannelId !== body.ChannelId; }); res.status = 204; }
   else if (url.indexOf('/api/MeTube/Admin/Aliases/Remove') === 0) { mock.aliases = mock.aliases.filter(function (a) { return a.Source !== body.Source; }); res.status = 204; }
   return Promise.resolve(new Response(res.body === null ? null : JSON.stringify(res.body), { status: res.status }));
 };
@@ -219,10 +226,29 @@ function count(part) { return calls.filter(function (c) { return c.url.indexOf(p
   q('#mtjPage .mtj-card[data-video-id="ccccccccccc"] .mtj-danger').click();
   await wait(800);
   r.delete_calls = count('/MeTube/Delete'); r.delete_after = actionsOf('ccccccccccc');
+  // 3b. Subscribe from a card, list it, unsubscribe
+  var subBtn = q('#mtjPage .mtj-card[data-video-id="aaaaaaaaaaa"] .mtj-sub');
+  r.sub_found = !!subBtn; r.sub_only_with_channel = document.querySelectorAll('#mtjPage .mtj-card .mtj-sub').length;
+  if (subBtn) subBtn.click();
+  await wait(600);
+  r.sub_posts = calls.filter(function (c) { return c.url.indexOf('/MeTube/Subscribe') >= 0; }).map(function (c) { return c.body.ChannelId + '|' + c.body.ChannelName; });
+  r.sub_label = (q('#mtjPage .mtj-card[data-video-id="aaaaaaaaaaa"] .mtj-sub') || {}).textContent;
+  q('#mtjPage .mtj-tab[data-tab="subscriptions"]').click();
+  await wait(600);
+  r.sub_hash = location.hash;
+  r.sub_rows = [].map.call(document.querySelectorAll('#mtjPage [data-role=subs] .mtj-row'), function (x) { return x.textContent.replace(/\s+/g, ' '); });
+  var unsub = q('#mtjPage [data-role=subs] .mtj-row button');
+  if (unsub) unsub.click();
+  await wait(600);
+  r.unsub_posts = calls.filter(function (c) { return c.url.indexOf('/MeTube/Unsubscribe') >= 0; }).map(function (c) { return c.body.ChannelId + '|' + c.body.All; });
+  r.sub_rows_after = document.querySelectorAll('#mtjPage [data-role=subs] .mtj-row').length;
+  r.subs_msg = (q('#mtjPage [data-role=subs-msg]') || {}).textContent;
+  r.sub_label_after = (q('#mtjPage .mtj-card[data-video-id="aaaaaaaaaaa"] .mtj-sub') || {}).textContent;
   // 4. Added videos: retry, dismiss one, clean up
   q('#mtjPage .mtj-tab[data-tab="added"]').click();
   await wait(800);
   r.added_rows = [].map.call(document.querySelectorAll('#mtjPage [data-role=list] .mtj-row'), function (x) { return x.textContent.replace(/\s+/g, ' ').slice(0, 70); });
+  r.added_sub_label = [].some.call(document.querySelectorAll('#mtjPage [data-role=list] .mtj-row[data-video-id="vvvvvvvvvv3"] .mtj-meta'), function (x) { return /Subscription|Abonnement/.test(x.textContent); });
   var retry = [].filter.call(document.querySelectorAll('#mtjPage [data-role=list] .mtj-row button'), function (b) { return /Opnieuw|Try again/.test(b.textContent); })[0];
   r.retry_found = !!retry; var before = count('/MeTube/Add'); if (retry) retry.click(); await wait(800); r.retry_add_calls = count('/MeTube/Add') - before;
   var x = q('#mtjPage [data-role=list] .mtj-row .mtj-icon'); r.dismiss_found = !!x; if (x) x.click(); await wait(800); r.dismiss_calls = count('/Jobs/Dismiss');

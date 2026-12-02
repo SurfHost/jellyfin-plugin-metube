@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.0] - 2026-12-02
+
+- Subscribe to a YouTube channel from the search results: every new regular video of the channel is added automatically (no Shorts, no livestreams, nothing from before the subscription).
+- New Subscriptions tab: see your channels, when they last had a new video, and unsubscribe. Administrators see every channel and who follows it.
+- Channels are checked every 15 minutes (YouTube's own cache time), each at its own moment and one at a time. When YouTube throttles the server, checking pauses and backs off up to 2 hours.
+- Subscription downloads skip the daily limit; the longest-video limit still applies. The Added videos tab marks them as "Subscription".
+- Settings: allow subscriptions, check interval (at least 15 minutes) and channels per user.
+
 ## [0.5.2] - 2026-10-22
 
 - README: the "How it works" diagram is redrawn as numbered steps between you, Jellyfin, MeTube and the library folder. The labels no longer sit on top of the lines.

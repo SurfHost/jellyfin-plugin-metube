@@ -6,6 +6,7 @@ using Jellyfin.Plugin.MeTube.Jobs;
 using Jellyfin.Plugin.MeTube.Library;
 using Jellyfin.Plugin.MeTube.MeTube;
 using Jellyfin.Plugin.MeTube.Search;
+using Jellyfin.Plugin.MeTube.Subscriptions;
 using Jellyfin.Plugin.MeTube.Web;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Plugins;
@@ -63,5 +64,11 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<DownloadWatcher>();
         serviceCollection.AddHostedService(provider => provider.GetRequiredService<DownloadWatcher>());
         serviceCollection.AddSingleton<JobService>();
+        serviceCollection.AddSingleton<SubscriptionStore>();
+        serviceCollection.AddSingleton<ChannelFeedClient>();
+        serviceCollection.AddSingleton<IChannelFeedSource>(provider => provider.GetRequiredService<ChannelFeedClient>());
+        serviceCollection.AddSingleton<ISubscriptionAdder, SubscriptionAdder>();
+        serviceCollection.AddSingleton<SubscriptionChecker>();
+        serviceCollection.AddHostedService(provider => provider.GetRequiredService<SubscriptionChecker>());
     }
 }

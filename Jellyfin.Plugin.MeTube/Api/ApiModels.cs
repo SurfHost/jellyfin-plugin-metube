@@ -41,6 +41,9 @@ public sealed class MeDto
     /// page's "Open YouTube search", and must then leave the menus alone.
     /// </summary>
     public bool InjectionEnabled { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the caller may subscribe to channels.</summary>
+    public bool SubscriptionsEnabled { get; set; }
 }
 
 /// <summary>A tracked download, as the client script shows it.</summary>
@@ -85,6 +88,9 @@ public sealed class JobDto
     /// <summary>Gets or sets a value indicating whether the caller may remove this entry from the list.</summary>
     public bool CanDismiss { get; set; }
 
+    /// <summary>Gets or sets a value indicating whether a channel subscription added this video.</summary>
+    public bool FromSubscription { get; set; }
+
     /// <summary>
     /// Builds the DTO. <paramref name="itemGone"/> reports an InLibrary job whose item was
     /// deleted from Jellyfin since, as the extra state "Removed", so the client offers
@@ -103,7 +109,8 @@ public sealed class JobDto
         ThumbnailUrl = InnerTubeParser.ThumbnailUrl(job.VideoId),
         UserName = includeUser ? job.UserName : null,
         CreatedUtc = job.CreatedUtc,
-        CanDelete = canDelete
+        CanDelete = canDelete,
+        FromSubscription = job.Source == JobSource.Subscription
     };
 }
 
@@ -118,6 +125,9 @@ public sealed class SearchItemDto
 
     /// <summary>Gets or sets the channel.</summary>
     public string? Channel { get; set; }
+
+    /// <summary>Gets or sets the channel id (UC...), when known, for the Subscribe button.</summary>
+    public string? ChannelId { get; set; }
 
     /// <summary>Gets or sets the duration text.</summary>
     public string? DurationText { get; set; }
@@ -349,4 +359,68 @@ public sealed class AliasRemoveRequestDto
 {
     /// <summary>Gets or sets the merged-away folder.</summary>
     public string? Source { get; set; }
+}
+
+/// <summary>A subscriber of a channel, for the admin view.</summary>
+public sealed class SubscriberDto
+{
+    /// <summary>Gets or sets the user id.</summary>
+    public Guid UserId { get; set; }
+
+    /// <summary>Gets or sets the user name.</summary>
+    public string? UserName { get; set; }
+
+    /// <summary>Gets or sets when the user subscribed.</summary>
+    public DateTimeOffset Since { get; set; }
+}
+
+/// <summary>A subscribed channel.</summary>
+public sealed class SubscriptionDto
+{
+    /// <summary>Gets or sets the channel id.</summary>
+    public string ChannelId { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the channel name.</summary>
+    public string Title { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets a value indicating whether the caller is subscribed.</summary>
+    public bool Subscribed { get; set; }
+
+    /// <summary>Gets or sets when the caller subscribed (or the channel was first subscribed to).</summary>
+    public DateTimeOffset Since { get; set; }
+
+    /// <summary>Gets or sets when the channel was last checked.</summary>
+    public DateTimeOffset? LastCheckUtc { get; set; }
+
+    /// <summary>Gets or sets when a new video was last added.</summary>
+    public DateTimeOffset? LastNewVideoUtc { get; set; }
+
+    /// <summary>Gets or sets the last check's error.</summary>
+    public string? Error { get; set; }
+
+    /// <summary>Gets or sets everyone subscribed (administrators only).</summary>
+    public List<SubscriberDto>? Subscribers { get; set; }
+}
+
+/// <summary>Body of a Subscribe request.</summary>
+public sealed class SubscribeRequestDto
+{
+    /// <summary>Gets or sets the channel id (UC...).</summary>
+    public string? ChannelId { get; set; }
+
+    /// <summary>Gets or sets the channel name as the page knows it.</summary>
+    public string? ChannelName { get; set; }
+}
+
+/// <summary>Body of an Unsubscribe request.</summary>
+public sealed class UnsubscribeRequestDto
+{
+    /// <summary>Gets or sets the channel id.</summary>
+    public string? ChannelId { get; set; }
+
+    /// <summary>Gets or sets another user to unsubscribe (administrators only).</summary>
+    public Guid? UserId { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether to remove the channel for everyone (administrators only).</summary>
+    public bool All { get; set; }
 }

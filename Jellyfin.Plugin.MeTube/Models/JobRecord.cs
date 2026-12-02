@@ -31,6 +31,16 @@ public enum JobState
     Deleted = 7
 }
 
+/// <summary>What started a download.</summary>
+public enum JobSource
+{
+    /// <summary>A user pressed Add.</summary>
+    Manual = 0,
+
+    /// <summary>A channel subscription found a new video.</summary>
+    Subscription = 1
+}
+
 /// <summary>One "Add" request, tracked until the video is in the library.</summary>
 public sealed class JobRecord
 {
@@ -102,6 +112,12 @@ public sealed class JobRecord
     /// for a video in the library, still says who may delete it.
     /// </summary>
     public bool Dismissed { get; set; }
+
+    /// <summary>
+    /// Gets or sets what started the download. Subscription downloads do not count
+    /// toward the daily limit.
+    /// </summary>
+    public JobSource Source { get; set; }
 
     /// <summary>Gets a value indicating whether the job still needs watching.</summary>
     public bool IsOpen => State is JobState.Queued or JobState.Downloading or JobState.Finished;

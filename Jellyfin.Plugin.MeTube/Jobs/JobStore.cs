@@ -147,7 +147,7 @@ public sealed class JobStore
             if (!exemptFromLimit && dailyLimit > 0)
             {
                 var since = now - TimeSpan.FromHours(24);
-                var count = jobs.Count(j => j.UserId == candidate.UserId && j.CreatedUtc > since);
+                var count = jobs.Count(j => j.UserId == candidate.UserId && j.CreatedUtc > since && j.Source == JobSource.Manual);
                 if (count >= dailyLimit)
                 {
                     return (ReserveOutcome.LimitReached, null);

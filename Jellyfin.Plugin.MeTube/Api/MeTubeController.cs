@@ -11,6 +11,7 @@ using Jellyfin.Plugin.MeTube.Library;
 using Jellyfin.Plugin.MeTube.MeTube;
 using Jellyfin.Plugin.MeTube.Models;
 using Jellyfin.Plugin.MeTube.Search;
+using Jellyfin.Plugin.MeTube.Subscriptions;
 using Jellyfin.Plugin.MeTube.Web;
 using MediaBrowser.Common.Api;
 using Microsoft.AspNetCore.Authorization;
@@ -48,6 +49,9 @@ public sealed class MeTubeController : ControllerBase
     private readonly FolderAliasStore _aliases;
     private readonly LibraryRefresher _refresher;
     private readonly UserPreferenceStore _preferences;
+    private readonly SubscriptionStore _subscriptions;
+    private readonly IChannelFeedSource _feeds;
+    private readonly YouTubeGuard _guard;
 
     /// <summary>Initializes a new instance of the <see cref="MeTubeController"/> class.</summary>
     public MeTubeController(
@@ -64,7 +68,10 @@ public sealed class MeTubeController : ControllerBase
         FolderMerger merger,
         FolderAliasStore aliases,
         LibraryRefresher refresher,
-        UserPreferenceStore preferences)
+        UserPreferenceStore preferences,
+        SubscriptionStore subscriptions,
+        IChannelFeedSource feeds,
+        YouTubeGuard guard)
     {
         _search = search;
         _jobs = jobs;
@@ -80,6 +87,9 @@ public sealed class MeTubeController : ControllerBase
         _aliases = aliases;
         _refresher = refresher;
         _preferences = preferences;
+        _subscriptions = subscriptions;
+        _feeds = feeds;
+        _guard = guard;
     }
 
     /// <summary>Serves the client script that adds the YouTube menu entry.</summary>
@@ -120,6 +130,7 @@ public sealed class MeTubeController : ControllerBase
             MaxDurationMinutes = config.MaxDurationMinutes,
             InjectionEnabled = config.InjectionEnabled,
             DownloadFormat = allowed ? _preferences.GetFormat(userId) : DownloadFormats.Default,
+            SubscriptionsEnabled = allowed && config.SubscriptionsEnabled,
 
             // Every signed-in user, allowed or not, sees the library in Jellyfin's menus.
             LibraryId = _locator.Resolve()?.Id
@@ -142,6 +153,144 @@ public sealed class MeTubeController : ControllerBase
         }
 
         _preferences.SetFormat(userId, request!.DownloadFormat);
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Lists the caller's subscribed channels; administrators see every channel with its
+    /// subscribers.
+    /// </summary>
+    [HttpGet("Subscriptions")]
+    public async Task<ActionResult<List<SubscriptionDto>>> Subscriptions(CancellationToken cancellationToken)
+    {
+        NoStore();
+        if (!TryGetCaller(out var userId, out var isAdmin, out var denied))
+        {
+            return denied;
+        }
+
+        var channels = await _subscriptions.ListAsync(cancellationToken).ConfigureAwait(false);
+        return channels
+            .Where(c => isAdmin || c.Subscribers.Any(s => s.UserId == userId))
+            .Select(c => ToDto(c, userId, isAdmin))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Subscribes the caller to a channel. From then on every new regular video of the
+    /// channel is added automatically; what the channel already had is left alone.
+    /// </summary>
+    [HttpPost("Subscribe")]
+    public async Task<ActionResult<SubscriptionDto>> Subscribe([FromBody] SubscribeRequestDto request, CancellationToken cancellationToken)
+    {
+        NoStore();
+        if (!TryGetCaller(out var userId, out var isAdmin, out var denied))
+        {
+            return denied;
+        }
+
+        var config = Plugin.Config;
+        if (!config.SubscriptionsEnabled)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new ErrorDto { Error = "Subscriptions are switched off." });
+        }
+
+        var channelId = request?.ChannelId?.Trim();
+        if (!ChannelIds.IsValid(channelId))
+        {
+            return BadRequest(new ErrorDto { Error = "That is not a YouTube channel." });
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var limit = isAdmin ? 0 : config.MaxSubscriptionsPerUser;
+        var existing = await _subscriptions.GetAsync(channelId, cancellationToken).ConfigureAwait(false);
+        IEnumerable<string>? baseline = null;
+        var title = existing?.Title ?? request?.ChannelName?.Trim();
+        if (existing is null)
+        {
+            // The channel's current videos become the baseline: only newer ones download.
+            if (_guard.IsPaused(now))
+            {
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new ErrorDto { Error = "YouTube is limiting requests from this server. Try again in a few minutes." });
+            }
+
+            try
+            {
+                var feed = await _feeds.GetUploadsAsync(channelId, cancellationToken).ConfigureAwait(false);
+                baseline = feed.Entries.Select(e => e.VideoId).ToList();
+                title = feed.ChannelTitle ?? title;
+            }
+            catch (YouTubeHttpException ex) when (ex.IsThrottled)
+            {
+                _guard.Pause(DateTimeOffset.UtcNow);
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new ErrorDto { Error = "YouTube is limiting requests from this server. Try again in a few minutes." });
+            }
+            catch (YouTubeHttpException ex) when (ex.StatusCode == 404)
+            {
+                return NotFound(new ErrorDto { Error = "YouTube does not know this channel." });
+            }
+            catch (Exception ex) when (ex is YouTubeHttpException or System.Net.Http.HttpRequestException or System.Xml.XmlException
+                || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+            {
+                return StatusCode(StatusCodes.Status502BadGateway, new ErrorDto { Error = "Could not load the channel from YouTube. Try again later." });
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            title = channelId;
+        }
+
+        if (title.Length > 200)
+        {
+            title = title[..200];
+        }
+
+        var interval = SubscriptionChecker.Interval(config.SubscriptionCheckMinutes);
+        var (outcome, channel) = await _subscriptions.SubscribeAsync(
+            channelId,
+            title,
+            userId,
+            _access.GetUserName(userId),
+            baseline,
+            SubscriptionChecker.FirstCheck(now, interval),
+            limit,
+            now,
+            cancellationToken).ConfigureAwait(false);
+        if (outcome == SubscribeOutcome.LimitReached || channel is null)
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new ErrorDto { Error = string.Format(CultureInfo.InvariantCulture, "You can subscribe to {0} channels.", limit) });
+        }
+
+        return ToDto(channel, userId, isAdmin);
+    }
+
+    /// <summary>
+    /// Ends the caller's subscription (administrators: another user's, or the channel for
+    /// everyone). Videos already added stay; checking stops once nobody follows the channel.
+    /// </summary>
+    [HttpPost("Unsubscribe")]
+    public async Task<ActionResult> Unsubscribe([FromBody] UnsubscribeRequestDto request, CancellationToken cancellationToken)
+    {
+        NoStore();
+        if (!TryGetCaller(out var userId, out var isAdmin, out var denied))
+        {
+            return denied;
+        }
+
+        var channelId = request?.ChannelId?.Trim();
+        if (!ChannelIds.IsValid(channelId))
+        {
+            return BadRequest(new ErrorDto { Error = "That is not a YouTube channel." });
+        }
+
+        var target = request!.UserId ?? userId;
+        if ((request.All || target != userId) && !isAdmin)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new ErrorDto { Error = "Only administrators can do that." });
+        }
+
+        await _subscriptions.UnsubscribeAsync(channelId, request.All ? null : target, cancellationToken).ConfigureAwait(false);
         return NoContent();
     }
 
@@ -184,6 +333,7 @@ public sealed class MeTubeController : ControllerBase
                 VideoId = video.VideoId,
                 Title = video.Title,
                 Channel = video.Channel,
+                ChannelId = ChannelIds.IsValid(video.ChannelId) ? video.ChannelId : null,
                 DurationText = video.DurationText,
                 PublishedText = video.PublishedText,
                 ViewsText = video.ViewsText,
@@ -249,7 +399,7 @@ public sealed class MeTubeController : ControllerBase
             return BadRequest(new ErrorDto { Error = "Unknown download format." });
         }
 
-        var outcome = await _jobs.AddAsync(userId, _access.GetUserName(userId), isAdmin, videoId, format, cancellationToken).ConfigureAwait(false);
+        var outcome = await _jobs.AddAsync(userId, _access.GetUserName(userId), isAdmin, videoId, format, JobSource.Manual, cancellationToken).ConfigureAwait(false);
         if (outcome.Error is not null)
         {
             return StatusCode(outcome.StatusCode, new ErrorDto { Error = outcome.Error });
@@ -589,6 +739,24 @@ public sealed class MeTubeController : ControllerBase
         var dto = JobDto.From(view, _store.GetProgress(job.Id), isAdmin, itemGone, canDelete);
         dto.CanDismiss = !job.Dismissed && (isAdmin || job.UserId == callerId) && (itemGone || IsDismissableState(view.State));
         return dto;
+    }
+
+    private static SubscriptionDto ToDto(ChannelSubscription channel, Guid callerId, bool isAdmin)
+    {
+        var mine = channel.Subscribers.FirstOrDefault(s => s.UserId == callerId);
+        return new SubscriptionDto
+        {
+            ChannelId = channel.ChannelId,
+            Title = channel.Title,
+            Subscribed = mine is not null,
+            Since = mine?.Since ?? channel.CreatedUtc,
+            LastCheckUtc = channel.LastCheckUtc,
+            LastNewVideoUtc = channel.LastNewVideoUtc,
+            Error = channel.LastError,
+            Subscribers = isAdmin
+                ? channel.Subscribers.Select(s => new SubscriberDto { UserId = s.UserId, UserName = s.UserName, Since = s.Since }).ToList()
+                : null
+        };
     }
 
     /// <summary>States a user may clear from their list: nothing to play and nothing on its way.</summary>

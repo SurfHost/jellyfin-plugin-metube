@@ -107,6 +107,24 @@
                 </div>
 
                 <div class="mt-section">
+                    <h3 class="sectionTitle">Channel subscriptions</h3>
+                    <div class="checkboxContainer">
+                        <label>
+                            <input is="emby-checkbox" type="checkbox" id="SubscriptionsEnabled" />
+                            <span>Allow subscribing to channels</span>
+                        </label>
+                    </div>
+                    <div class="mt-grid">
+                        <div class="inputContainer">
+                            <input is="emby-input" type="number" id="SubscriptionCheckMinutes" min="15" step="1" label="Check for new videos every (minutes, at least 15)" />
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="number" id="MaxSubscriptionsPerUser" min="0" step="1" label="Channels per user (0 = no limit)" />
+                        </div>
+                    </div>
+                </div>
+
+                <div class="mt-section">
                     <h3 class="sectionTitle">Menu entry and search</h3>
                     <div class="checkboxContainer checkboxContainer-withDescription">
                         <label>
@@ -211,6 +229,9 @@
                     setValue('SearchLanguage', cfg.SearchLanguage);
                     setValue('InnerTubeClientVersion', cfg.InnerTubeClientVersion);
                     page.querySelector('#InjectionEnabled').checked = cfg.InjectionEnabled !== false;
+                    page.querySelector('#SubscriptionsEnabled').checked = cfg.SubscriptionsEnabled !== false;
+                    setValue('SubscriptionCheckMinutes', cfg.SubscriptionCheckMinutes);
+                    setValue('MaxSubscriptionsPerUser', cfg.MaxSubscriptionsPerUser);
                     return Promise.all([loadLibraries(cfg), loadUsers(cfg)]);
                 }).finally(function () {
                     Dashboard.hideLoadingMsg();
@@ -240,6 +261,9 @@
                     cfg.SearchLanguage = value('SearchLanguage').trim() || 'en';
                     cfg.InnerTubeClientVersion = value('InnerTubeClientVersion').trim();
                     cfg.InjectionEnabled = page.querySelector('#InjectionEnabled').checked;
+                    cfg.SubscriptionsEnabled = page.querySelector('#SubscriptionsEnabled').checked;
+                    cfg.SubscriptionCheckMinutes = Math.max(15, toInt('SubscriptionCheckMinutes', 15));
+                    cfg.MaxSubscriptionsPerUser = toInt('MaxSubscriptionsPerUser', 50);
                     cfg.AllowedUserIds = Array.prototype.filter.call(page.querySelectorAll('.mt-user'), function (box) {
                         return box.checked && !box.disabled;
                     }).map(function (box) { return box.getAttribute('data-user-id'); });

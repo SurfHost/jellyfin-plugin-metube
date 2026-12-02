@@ -94,4 +94,20 @@ public class PluginConfiguration : BasePluginConfiguration
     /// the plugin settings page.
     /// </summary>
     public bool InjectionEnabled { get; set; } = true;
+
+    /// <summary>Gets or sets a value indicating whether users may subscribe to channels.</summary>
+    public bool SubscriptionsEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets how often each subscribed channel is checked for new videos, in
+    /// minutes. YouTube caches the channel feed for 15 minutes, so lower values are
+    /// raised to 15.
+    /// </summary>
+    public int SubscriptionCheckMinutes { get; set; } = 15;
+
+    /// <summary>
+    /// Gets or sets how many channels a non-admin user may subscribe to. Zero means
+    /// no limit.
+    /// </summary>
+    public int MaxSubscriptionsPerUser { get; set; } = 50;
 }

@@ -50,6 +50,9 @@ sequenceDiagram
   leaves in MeTube's temp folder are removed.
 - **Who may add.** Administrators always can. You pick other users in the settings, and everyone else sees nothing.
 - **Limits** for non-admins: the longest allowed video and videos per 24 hours. Live streams and premieres are always refused.
+- **Subscribe to channels.** Choose **Subscribe** under a search result and every new regular video of that channel is added
+  automatically. Each channel is checked every 15 minutes, the time YouTube caches its feed. The Subscriptions tab lists your channels
+  and unsubscribes.
 - **Added videos tab.** Users see their recent adds; admins see everyone's. Deleted videos drop off the list, and failed downloads can be
   cleared from it.
 - **No YouTube API key.** Search uses YouTube's own web API. If YouTube changes its page layout, MeTube's yt-dlp search takes over.

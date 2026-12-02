@@ -39,6 +39,10 @@ public sealed class UserAccess
     /// <summary>Returns the user's name, or null when the user does not exist.</summary>
     public string? GetUserName(Guid userId) => _userManager.GetUserById(userId)?.Username;
 
+    /// <summary>Returns true when the user is an administrator (for work done without a request).</summary>
+    public bool IsAdministrator(Guid userId) =>
+        _userManager.GetUserById(userId)?.HasPermission(PermissionKind.IsAdministrator) ?? false;
+
     /// <summary>Returns true when the user can see the given library.</summary>
     public bool CanSeeLibrary(Guid userId, Guid libraryId)
     {
