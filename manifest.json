@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/SurfHost/jellyfin-plugin-metube/main/logo.png",
     "versions": [
       {
+        "version": "0.6.0",
+        "changelog": "Subscribe to a YouTube channel from the search results: every new regular video of the channel is added automatically (no Shorts, no livestreams, nothing from before the subscription). New Subscriptions tab: see your channels, when they last had a new video, and unsubscribe. Administrators see every channel and who follows it. Channels are checked every 15 minutes (YouTube's own cache time), each at its own moment and one at a time. When YouTube throttles the server, checking pauses and backs off up to 2 hours. Subscription downloads skip the daily limit; the longest-video limit still applies. The Added videos tab marks them as \"Subscription\". Settings: allow subscriptions, check interval (at least 15 minutes) and channels per user.",
+        "targetAbi": "12.2.0.0",
+        "sourceUrl": "https://github.com/SurfHost/jellyfin-plugin-metube/releases/download/v0.6.0/metube_0.6.0.zip",
+        "checksum": "b9cf9dccee0ec9cabe38a143d6c12b2e",
+        "timestamp": "2026-12-02T20:37:41Z"
+      },
+      {
         "version": "0.5.1",
         "changelog": "A video added right after switching the download format gets the new format. It could still get the previous one when the switch had not been saved yet. When saving the download format fails, the list only rolls back if no newer choice was made since (and the same user is still signed in).",
         "targetAbi": "12.2.0.0",
